@@ -246,22 +246,28 @@ create trigger trg_clientes_update before update on clientes
 alter table historial_stock enable row level security;
 
 drop policy if exists "Permitir select de historial_stock a todos" on historial_stock;
-create policy "Permitir select de historial_stock a todos"
-on historial_stock for select to anon, authenticated using (true);
+drop policy if exists "Permitir select de historial_stock a autenticados" on historial_stock;
+create policy "Permitir select de historial_stock a autenticados"
+on historial_stock for select to authenticated using (auth.uid() is not null);
 
 drop policy if exists "Permitir insert de historial_stock a autenticados" on historial_stock;
 create policy "Permitir insert de historial_stock a autenticados"
-on historial_stock for insert to anon, authenticated with check (true);
+on historial_stock for insert to authenticated with check (auth.uid() is not null);
 
 alter table bitacora_usuarios enable row level security;
 
 drop policy if exists "Permitir select de bitacora_usuarios a todos" on bitacora_usuarios;
-create policy "Permitir select de bitacora_usuarios a todos"
-on bitacora_usuarios for select to anon, authenticated using (true);
+drop policy if exists "Permitir select de bitacora_usuarios a autenticados" on bitacora_usuarios;
+create policy "Permitir select de bitacora_usuarios a autenticados"
+on bitacora_usuarios for select to authenticated using (auth.uid() is not null);
 
 drop policy if exists "Permitir insert de bitacora_usuarios a todos" on bitacora_usuarios;
-create policy "Permitir insert de bitacora_usuarios a todos"
-on bitacora_usuarios for insert to anon, authenticated with check (true);
+drop policy if exists "Permitir insert de bitacora_usuarios a autenticados" on bitacora_usuarios;
+create policy "Permitir insert de bitacora_usuarios a autenticados"
+on bitacora_usuarios for insert to authenticated with check (auth.uid() is not null);
 
-grant select, insert on bitacora_usuarios to anon, authenticated;
-grant select, insert on historial_stock to anon, authenticated;
+revoke select, insert, update, delete on bitacora_usuarios from anon;
+revoke select, insert, update, delete on historial_stock from anon;
+
+grant select, insert on bitacora_usuarios to authenticated;
+grant select, insert on historial_stock to authenticated;
