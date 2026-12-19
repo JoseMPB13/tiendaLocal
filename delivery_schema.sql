@@ -76,11 +76,16 @@ alter table configuracion_sistema enable row level security;
 
 drop policy if exists "permitir_lectura_configuracion_todos" on configuracion_sistema;
 create policy "permitir_lectura_configuracion_todos"
-    on configuracion_sistema for select using (true);
+    on configuracion_sistema for select to anon, authenticated using (true);
 
 drop policy if exists "permitir_escritura_configuracion_service_role" on configuracion_sistema;
-create policy "permitir_escritura_configuracion_service_role"
-    on configuracion_sistema for all using (true) with check (true);
+drop policy if exists "permitir_escritura_configuracion_autenticados" on configuracion_sistema;
+create policy "permitir_escritura_configuracion_autenticados"
+    on configuracion_sistema for all to authenticated
+    using (auth.uid() is not null)
+    with check (auth.uid() is not null);
+
+revoke insert, update, delete on configuracion_sistema from anon;
 
 -- Valores por defecto del kiosco (Bolivia)
 insert into configuracion_sistema (clave, valor)

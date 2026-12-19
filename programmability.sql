@@ -30,6 +30,7 @@ create or replace function fn_controlar_stock_venta()
 returns trigger
 language plpgsql
 security definer
+set search_path = public, pg_temp
 as $$
 declare
     v_stock_actual integer;
@@ -64,7 +65,7 @@ begin
 end;
 $$;
 
-create trigger trg_detalles_ventas_before_insert
+create or replace trigger trg_detalles_ventas_before_insert
 before insert on detalles_ventas
 for each row execute function fn_controlar_stock_venta();
 
@@ -118,7 +119,12 @@ $$ language plpgsql;
 drop trigger if exists trg_auditar_productos on productos;
 drop trigger if exists trg_auditar_ventas on ventas;
 drop trigger if exists trg_auditar_clientes on clientes;
-drop trigger if exists trg_auditar_compras on compras;
+do $$
+begin
+    if to_regclass('public.compras') is not null then
+        execute 'drop trigger if exists trg_auditar_compras on public.compras';
+    end if;
+end $$;
 drop trigger if exists trg_auditar_repartidores on repartidores;
 drop trigger if exists trg_auditar_envios on envios;
 
@@ -140,6 +146,7 @@ create or replace function fn_revertir_venta_cancelada()
 returns trigger
 language plpgsql
 security definer
+set search_path = public, pg_temp
 as $$
 declare
     v_item record;
@@ -439,7 +446,7 @@ begin
         where id = p_producto_id
     );
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public, pg_temp;
 
 -- -----------------------------------------------------------------------------
 -- 6.5. FUNCIÓN ALMACENADA: obtener_metricas_categorias
@@ -489,7 +496,7 @@ begin
         'valorizacion_total', v_valorizacion_total
     );
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public, pg_temp;
 
 -- -----------------------------------------------------------------------------
 -- 7. GENERACIÓN DE CÓDIGO DE FACTURA (FAC-YYYYMMDD-XXXXX, correlativo diario Bolivia)
@@ -559,6 +566,7 @@ create or replace function fn_facturar_venta()
 returns trigger
 language plpgsql
 security definer
+set search_path = public, pg_temp
 as $$
 begin
     -- Insertar automáticamente en facturas si la venta se crea como 'Completada' o transiciona a ese estado
@@ -670,12 +678,15 @@ begin
     end if;
 
     -- 2. Revertir deudas y stock de la venta anterior
-    -- Revertir stock
+    -- Revertir stock ordenando por producto_id para prevenir deadlocks
     for v_detail in 
         select producto_id, cantidad 
         from detalles_ventas 
         where venta_id = p_venta_id
+        order by producto_id asc
     loop
+        perform id from productos where id = v_detail.producto_id for update;
+
         update productos 
         set stock_actual = stock_actual + v_detail.cantidad
         where id = v_detail.producto_id;
@@ -697,7 +708,8 @@ begin
         select (x.value->>'producto_id')::uuid as producto_id, 
                (x.value->>'cantidad')::integer as cantidad, 
                (x.value->>'precio_unitario')::numeric as precio_unitario 
-        from jsonb_array_elements(p_items) as x(value) 
+        from jsonb_array_elements(p_items) as x(value)
+        order by producto_id asc
     loop
         select precio_venta, stock_actual, stock_minimo, nombre
         into v_precio_oficial, v_stock_actual, v_stock_minimo, v_nombre_prod
@@ -743,12 +755,13 @@ begin
     -- 5. Eliminar detalles viejos
     delete from detalles_ventas where venta_id = p_venta_id;
 
-    -- 6. Insertar nuevos detalles y descontar stock usando desempaquetamiento explícito
+    -- 6. Insertar nuevos detalles (el trigger trg_detalles_ventas_before_insert descuenta stock y registra kardex)
     for v_item in 
         select (x.value->>'producto_id')::uuid as producto_id, 
                (x.value->>'cantidad')::integer as cantidad, 
                (x.value->>'precio_unitario')::numeric as precio_unitario 
-        from jsonb_array_elements(p_items) as x(value) 
+        from jsonb_array_elements(p_items) as x(value)
+        order by producto_id asc
     loop
         v_subtotal := v_item.cantidad * v_item.precio_unitario;
         
@@ -760,13 +773,6 @@ begin
             v_item.precio_unitario,
             v_subtotal
         );
-
-        update productos
-        set stock_actual = stock_actual - v_item.cantidad
-        where id = v_item.producto_id;
-
-        insert into historial_stock (producto_id, cantidad_cambio, tipo_movimiento, referencia_id, motivo)
-        values (v_item.producto_id, -v_item.cantidad, 'Venta', p_venta_id, 'Ajuste de cantidad en venta');
     end loop;
 
     -- 7. Actualizar cabecera de la venta
@@ -814,7 +820,7 @@ begin
 
     return p_venta_id;
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public, pg_temp;
 
 comment on function actualizar_venta is 'Actualiza una venta y sus detalles reajustando stock y deudas (atómico), restringido al mismo día.';
 
@@ -846,6 +852,7 @@ returns table (
 )
 language plpgsql
 security definer
+set search_path = public, pg_temp
 as $$
 declare
     v_trunc_period   text;
@@ -892,7 +899,7 @@ begin
     group by 1, hs.producto_id, p.nombre, hs.tipo_movimiento
     order by 1 desc, p.nombre asc;
 end;
-$$ language plpgsql security definer;
+$$;
 
 comment on function obtener_movimientos_stock_agrupados(text) is 'Retorna movimientos de stock del período activo (dia/semana/mes) en zona horaria America/La_Paz. SECURITY DEFINER garantiza bypass de RLS para la consulta.';
 
